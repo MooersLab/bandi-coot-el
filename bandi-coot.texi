@@ -1,0 +1,615 @@
+\input texinfo    @c -*- texinfo -*-
+@c %**start of header
+@setfilename bandi-coot.info
+@settitle Bandi-coot User Manual
+@documentencoding UTF-8
+@documentlanguage en
+@syncodeindex ky fn
+@c %**end of header
+
+@set VERSION 0.1.0
+@set UPDATED November 2026
+
+@copying
+This manual is for bandi-coot version @value{VERSION}, an Emacs package
+that sends Emacs Lisp forms to the molecular model-building program
+Bandicoot (a fork of Coot) as Scheme.
+
+Copyright @copyright{} 2026 Blaine Mooers
+
+@quotation
+You can redistribute this document and/or modify it under the terms of
+the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any
+later version.
+
+This document is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+General Public License for more details.
+@end quotation
+@end copying
+
+@dircategory Emacs
+@direntry
+* Bandi-coot: (bandi-coot).     Send Emacs Lisp forms to Coot as Scheme.
+@end direntry
+
+@finalout
+@titlepage
+@title Bandi-coot User Manual
+@subtitle for version @value{VERSION}, @value{UPDATED}
+@author Blaine Mooers
+@page
+@vskip 0pt plus 1filll
+@insertcopying
+@end titlepage
+
+@contents
+
+@ifnottex
+@node Top
+@top Bandi-coot
+
+Bandi-coot lets you drive Bandicoot, the macOS-native fork of Coot 0.9,
+from Emacs.  You write Coot commands as Emacs Lisp forms.  The package
+translates each form into Scheme, sends it to a bridge that runs inside
+Bandicoot, and returns the value to Emacs as Lisp data.
+
+This manual is for bandi-coot version @value{VERSION}.
+@end ifnottex
+
+@menu
+* Introduction::            What the package does and how the parts fit.
+* Installation::            Requirements and setup.
+* Getting Started::         From a fresh Emacs to the first command.
+* Sending Forms::           The interactive commands and their keys.
+* Writing Forms::           How Emacs Lisp is translated to Scheme.
+* Lisp Interface::          Using the package from your own programs.
+* Org Babel::               Running Coot commands from Org source blocks.
+* AI Panels::               Opening the chatbot, agent, and wiring windows.
+* The Bridge::              How Emacs and Bandicoot talk, and security.
+* Customization::           User options.
+* Troubleshooting::         What the common errors mean.
+* Limitations::             What the Scheme interpreter does not do.
+* Command and Key Index::
+* Variable Index::
+* Concept Index::
+
+@detailmenu
+ --- The Detailed Node Listing ---
+
+Writing Forms
+
+* Translation Table::       Emacs Lisp forms and their Scheme relatives.
+* Points of Care::          Four differences that deserve attention.
+* Splicing Values::         Inserting values that Emacs computes.
+
+@end detailmenu
+@end menu
+
+@node Introduction
+@chapter Introduction
+
+@cindex overview
+@cindex pneumatic tube analogy
+Coot is scripted in Scheme and Python.  Emacs users think in Emacs
+Lisp.  Bandi-coot closes the gap for the common case of calling Coot
+commands.  A form such as
+
+@lisp
+(bandi-coot (set-rotation-centre 12.0 4.5 -3.2))
+@end lisp
+
+@noindent
+is translated to the Scheme text @code{(set-rotation-centre 12.0 4.5
+-3.2)} and evaluated inside Bandicoot.  A form that returns a value
+gives that value back to Emacs.
+
+@lisp
+(bandi-coot (molecule-name 0))
+     @result{} "model.pdb"
+(bandi-coot (mapcar #'molecule-name (list 0 1)))
+     @result{} ("model.pdb" "map.mtz")
+@end lisp
+
+An analogy may help.  The package works like a pneumatic tube between
+two buildings.  Emacs rolls the form up as Scheme, the tube (a local
+HTTP connection) carries it, and Bandicoot unrolls it and does the
+work.
+
+@cindex Guile, absence of
+@cindex Scheme interpreter
+Bandicoot is built without Guile, so it cannot run Scheme by itself.
+The @code{bandicoot_ai} extension that ships with the bridge therefore
+includes a small Scheme interpreter written in Python.  The interpreter
+maps every procedure name onto the matching Python function of the Coot
+API.  For example, @code{(valid-model-molecule? 0)} calls
+@code{valid_model_molecule_qm(0)}.  Scheme lists are Python lists,
+@code{#t} and @code{#f} are @code{True} and @code{False}, and a
+@code{lambda} is a Python callable.
+
+@node Installation
+@chapter Installation
+
+@cindex requirements
+@cindex installation
+Bandi-coot needs Emacs 27.1 or newer and no packages from outside
+Emacs.  It also needs a Bandicoot that carries the @code{bandicoot_ai}
+extension, which provides the bridge and the @command{bcoot-ai}
+launcher.
+
+Add the package folder to the load path and load the libraries.
+
+@lisp
+(add-to-list 'load-path "~/6112MooersLabGitHubLabRepos/bandi-coot-el")
+(require 'bandi-coot)
+(require 'ob-bandi-coot)   ; optional, for Org source blocks
+(add-hook 'lisp-interaction-mode-hook #'bandi-coot-mode)
+@end lisp
+
+@cindex Info manual, installing
+To read this manual inside Emacs with @kbd{C-h i}, add the package
+folder to the list of Info folders as well.
+
+@lisp
+(add-to-list 'Info-directory-list
+             "~/6112MooersLabGitHubLabRepos/bandi-coot-el")
+@end lisp
+
+@noindent
+After that, @kbd{C-h i m Bandi-coot @key{RET}} opens the manual.  When
+the Texinfo source changes, run @command{make info} in the package
+folder to rebuild @file{bandi-coot.info} and the @file{dir} file.
+
+@node Getting Started
+@chapter Getting Started
+
+@cindex quick start
+@enumerate
+@item
+Type @kbd{M-x bandi-coot-start}.  Bandicoot opens with its bridge
+switched on.  Running @command{bcoot-ai} in a terminal does the same
+thing and also opens the AI panels in the web browser.
+
+@item
+Open a scratch buffer and type @kbd{M-x bandi-coot-mode}.
+
+@item
+Type a form, put point after it, and press @kbd{C-c ; e}.
+@end enumerate
+
+The echo area shows what Bandicoot printed and the returned value.  The
+buffer @file{*bandi-coot*} keeps a log of the Scheme that was sent and
+what came back.
+
+@deffn Command bandi-coot-start &optional directory
+Start Bandicoot with its bridge on.  The program is the value of
+@code{bandi-coot-program}, and it receives the arguments in
+@code{bandi-coot-program-arguments}.  With a prefix argument, the
+command asks for the folder in which to start Bandicoot.  The output
+of the program goes to the buffer @file{*bandicoot*}.
+@end deffn
+
+@deffn Command bandi-coot-status
+Report in the echo area whether Bandicoot answers and which molecules
+it has loaded.  The command returns the status as an alist.
+@end deffn
+
+@node Sending Forms
+@chapter Sending Forms
+
+@cindex key bindings
+@cindex minor mode
+@deffn {Minor Mode} bandi-coot-mode
+A minor mode that provides the key bindings below.  All keys sit under
+the prefix @kbd{C-c ;}, which the option
+@code{bandi-coot-keymap-prefix} changes.
+@end deffn
+
+@table @kbd
+@item C-c ; e
+@kindex C-c ; e
+@findex bandi-coot-eval-last-sexp
+Send the form before point (@code{bandi-coot-eval-last-sexp}).
+
+@item C-c ; d
+@kindex C-c ; d
+@findex bandi-coot-eval-defun
+Send the top-level form around point (@code{bandi-coot-eval-defun}).
+
+@item C-c ; r
+@kindex C-c ; r
+@findex bandi-coot-eval-region
+Send every form in the region (@code{bandi-coot-eval-region}).
+
+@item C-c ; b
+@kindex C-c ; b
+@findex bandi-coot-eval-buffer
+Send every form in the buffer (@code{bandi-coot-eval-buffer}).
+
+@item C-c ; s
+@kindex C-c ; s
+@findex bandi-coot-show-scheme
+Show the Scheme translation of the form before point without sending
+it (@code{bandi-coot-show-scheme}).  This is the way to learn what a
+form will become.
+
+@item C-c ; l
+@kindex C-c ; l
+@findex bandi-coot-show-log
+Show the log buffer (@code{bandi-coot-show-log}).
+
+@item C-c ; f
+@kindex C-c ; f
+@findex bandi-coot-load-file
+Open a coordinate file in Bandicoot (@code{bandi-coot-load-file}).
+From Lisp, the function returns the new molecule number.
+
+@item C-c ; g
+@kindex C-c ; g
+@findex bandi-coot-go-to-residue
+Centre the view on a residue (@code{bandi-coot-go-to-residue}).  The
+command asks for the chain and the residue number.
+
+@item C-c ; c
+@itemx C-c ; a
+@itemx C-c ; w
+@kindex C-c ; c
+@kindex C-c ; a
+@kindex C-c ; w
+Open the chatbot, agent, or wiring window.  @xref{AI Panels}.
+
+@item C-c ; ?
+@kindex C-c ; ?
+Report the status of Bandicoot (@code{bandi-coot-status}).
+@end table
+
+When several forms are sent together, they travel in one request and
+the value of the last form is reported.
+
+@node Writing Forms
+@chapter Writing Forms
+
+@cindex translation rules
+Coot commands keep their Scheme names, so the Scheme documentation of
+Coot applies directly.  The control structures of Emacs Lisp are
+converted to their Scheme relatives.
+
+@menu
+* Translation Table::       Emacs Lisp forms and their Scheme relatives.
+* Points of Care::          Four differences that deserve attention.
+* Splicing Values::         Inserting values that Emacs computes.
+@end menu
+
+@node Translation Table
+@section Translation Table
+
+@multitable @columnfractions .45 .55
+@headitem Emacs Lisp @tab Scheme
+@item @code{t}, @code{nil} @tab @code{#t}, @code{#f}
+@item @code{(list)} @tab the empty list
+@item @code{(progn a b)} @tab @code{(begin a b)}
+@item @code{(setq x 1)} @tab @code{(set! x 1)}
+@item @code{(defvar x 1)} @tab @code{(define x 1)}
+@item @code{(defun f (a &rest more) ...)} @tab @code{(define (f a . more) ...)}
+@item @code{(lambda (x) ...)} @tab @code{(lambda (x) ...)}
+@item @code{(dolist (c xs) ...)} @tab @code{(for-each (lambda (c) ...) xs)}
+@item @code{(dotimes (i n) ...)} @tab @code{(do ((i 0 (+ i 1))) ((>= i n)) ...)}
+@item @code{(mapcar #'f xs)} @tab @code{(map f xs)}
+@item @code{(funcall f a)} @tab @code{(f a)}
+@item @code{(nth 2 xs)} @tab @code{(list-ref xs 2)}
+@item @code{(concat a b)} @tab @code{(string-append a b)}
+@item @code{(equal a b)} @tab @code{(equal? a b)}
+@item @code{(/= a b)} @tab @code{(not (= a b))}
+@item @code{(number-sequence 1 5)} @tab @code{(iota (+ 1 (- 5 1)) 1)}
+@item @code{(format "%d of %s" i s)} @tab @code{(format #f "~a of ~a" i s)}
+@item @code{(message "n=%d" n)} @tab prints through @code{display}
+@item @code{'(1 "a" b)} @tab @code{'(1 "a" b)}
+@item @code{[1 2 x]} @tab @code{(list 1 2 x)}
+@end multitable
+
+The forms @code{let}, @code{let*}, @code{if}, @code{when},
+@code{unless}, @code{cond}, @code{and}, @code{or}, @code{not}, and
+@code{while} keep their shape.  The extra else forms of an Emacs Lisp
+@code{if} are wrapped in @code{begin}, and a final @code{t} clause of
+@code{cond} becomes @code{else}.  The variable
+@code{bandi-coot-function-names} holds the complete list of renamed
+functions.
+
+@node Points of Care
+@section Points of Care
+
+@cindex empty list
+@cindex false versus empty list
+@itemize
+@item
+Write @code{(list)} for an empty list because a bare @code{nil} means
+false.
+
+@item
+Pass functions with @code{#'name}, not @code{'name}.  A quoted symbol
+is a symbol in Scheme, not a procedure.
+
+@item
+Other Emacs macros are expanded first and then translated, so
+@code{cl-incf} works.  Special forms with no Scheme relative, for
+example @code{save-excursion}, signal
+@code{bandi-coot-translation-error}.
+
+@item
+Division follows Scheme, so @code{(/ 7 2)} is 3.5 in Bandicoot.
+@end itemize
+
+@node Splicing Values
+@section Splicing Values
+
+@cindex unquote
+@cindex comma, splicing with
+Forms inside @code{bandi-coot} are not evaluated by Emacs.  To insert
+a value that Emacs computes, unquote it with a comma, as inside a
+backquote.
+
+@lisp
+(bandi-coot (handle-read-draw-molecule ,(buffer-file-name)))
+
+(let ((n 42))
+  (bandi-coot
+    (set-go-to-atom-chain-residue-atom-name "A" ,n " CA ")))
+@end lisp
+
+An unquoted list is spliced in as code.  Quote it when it is data.
+
+@lisp
+(bandi-coot (length ',(number-sequence 1 5)))
+     @result{} 5
+@end lisp
+
+The interactive commands treat commas the same way, so a form in a
+buffer may contain @code{,(buffer-file-name)}.
+
+@node Lisp Interface
+@chapter Lisp Interface
+
+@cindex API
+@defmac bandi-coot forms@dots{}
+Translate @var{forms} to Scheme, send them to Bandicoot, and return
+the value of the last one.  The forms are not evaluated by Emacs, apart
+from the parts that are unquoted with a comma.  @xref{Splicing Values}.
+@end defmac
+
+@defun bandi-coot-send-form form
+Translate the Emacs Lisp @var{form} to Scheme, send it, and return the
+value.  Use this function when the form is held in a variable.
+@end defun
+
+@defun bandi-coot-send-forms forms
+Translate and send the list @var{forms} in one request.  Return the
+value of the last form.
+@end defun
+
+@defun bandi-coot-to-scheme form
+Return the Scheme source text for @var{form} without sending it.
+
+@lisp
+(bandi-coot-to-scheme '(dolist (c (chain-ids 0)) (print c)))
+     @result{} "(for-each (lambda (c) (display c)) (chain-ids 0))"
+@end lisp
+@end defun
+
+@deffn Command bandi-coot-send-scheme code
+Send the Scheme source text @var{code} as it is and return the value.
+@end deffn
+
+@deffn Command bandi-coot-send-python code
+Send the Python source text @var{code} as it is and return the value.
+This is the route to anything that the Scheme interpreter cannot
+express.
+@end deffn
+
+@defvar bandi-coot-last-result
+The complete reply to the most recent command, as an alist.  The keys
+are @code{ok}, @code{value}, @code{repr} (the value as Scheme or Python
+text), @code{output} (what Bandicoot printed), and @code{error}.
+@end defvar
+
+@cindex return values
+Values come back as Lisp data.  Scheme lists become Lisp lists,
+@code{#t} becomes @code{t}, and both @code{#f} and an unspecified value
+become @code{nil}.
+
+@cindex errors
+@cindex conditions
+Errors arrive as Lisp conditions, all of which are children of
+@code{bandi-coot-error}.
+
+@table @code
+@item bandi-coot-translation-error
+The form has no Scheme translation.  Nothing was sent.
+
+@item bandi-coot-connection-error
+The bridge did not answer or refused the request.
+
+@item bandi-coot-eval-error
+Bandicoot ran the code and reported a failure.  The message carries
+the text of the error from Bandicoot.
+@end table
+
+@node Org Babel
+@chapter Org Babel
+
+@cindex Org Babel
+@cindex source blocks
+After @code{(require 'ob-bandi-coot)}, source blocks with the language
+@code{bandi-coot} run in Bandicoot.  The body is Emacs Lisp by default
+and is translated to Scheme.
+
+@example
+#+begin_src bandi-coot
+(mapcar #'molecule-name (list 0 1))
+#+end_src
+@end example
+
+The header argument @code{:lang scheme} or @code{:lang python} sends
+the body unchanged.  With @code{:results output}, the block returns
+what Bandicoot printed.
+
+@example
+#+begin_src bandi-coot :lang python :results output
+for imol in model_molecule_list():
+    print(imol, molecule_name(imol))
+#+end_src
+@end example
+
+Blocks are edited in @code{emacs-lisp-mode} when you press @kbd{C-c '}.
+
+@node AI Panels
+@chapter AI Panels
+
+@cindex chatbot
+@cindex agent
+@cindex wiring
+The @code{bandicoot_ai} extension also serves three pages in the web
+browser.  The chatbot answers questions, the agent carries out tasks
+by running Coot commands, and the wiring page chooses the model behind
+each of them (Ollama, Claude Code, or a hosted API).  Three commands
+open these pages from Emacs.
+
+@deffn Command bandi-coot-open-chat
+Open the chatbot window (@kbd{C-c ; c}).
+@end deffn
+
+@deffn Command bandi-coot-open-agent
+Open the AI agent window (@kbd{C-c ; a}).
+@end deffn
+
+@deffn Command bandi-coot-open-wiring
+Open the model wiring window (@kbd{C-c ; w}).
+@end deffn
+
+The file @file{AI_PANELS.md} in the Bandicoot folder documents the
+panels themselves.
+
+@node The Bridge
+@chapter The Bridge
+
+@cindex bridge
+@cindex security
+@cindex token
+The bridge is a small web server inside Bandicoot that listens on
+127.0.0.1 only.  Each time it starts, it writes its port and a fresh
+random token to @file{~/.bandicoot-ai/bridge.json}, which only you can
+read.  Emacs reads that file and sends the token with every request.
+A request without the token is refused.
+
+Commands run on the main thread of Bandicoot, so they are safe to mix
+with interactive work in the Bandicoot window.  A long command, such as
+a refinement, blocks further commands until it finishes.
+
+The bridge runs when Bandicoot is started with @command{bcoot-ai}, or
+after @code{start_ai_panels()} is typed in the Python console of
+Bandicoot.
+
+@node Customization
+@chapter Customization
+
+@cindex customization
+Type @kbd{M-x customize-group @key{RET} bandi-coot @key{RET}} to see
+the options.
+
+@defopt bandi-coot-program
+The program that starts Bandicoot with the bridge switched on.  The
+default is the @command{bcoot-ai} launcher in
+@file{~/software/bandicoot-0.3.1.2/bin} when that file exists, and
+otherwise @command{bcoot-ai} on the search path.
+@end defopt
+
+@defopt bandi-coot-program-arguments
+Arguments passed to the program by @code{bandi-coot-start}.  The
+default, @code{("--no-browser")}, keeps the AI panels from opening.
+@end defopt
+
+@defopt bandi-coot-bridge-file
+The file in which Bandicoot records the port and token of its bridge.
+@end defopt
+
+@defopt bandi-coot-timeout
+Seconds to wait for Bandicoot to finish a command.  The default is 600.
+@end defopt
+
+@defopt bandi-coot-keymap-prefix
+The prefix key for the commands of @code{bandi-coot-mode}.  Set this
+option before the package is loaded.
+@end defopt
+
+@defopt bandi-coot-log-buffer
+The name of the buffer that records what was sent and what came back.
+@end defopt
+
+@defvar bandi-coot-function-names
+An alist of Emacs Lisp function names and the Scheme procedures that
+replace them.  A name that is not listed is passed through unchanged.
+Add a pair to teach the translator a new rename.
+@end defvar
+
+@node Troubleshooting
+@chapter Troubleshooting
+
+@cindex troubleshooting
+@table @asis
+@item ``No bridge file''
+Bandicoot is not running with its bridge on.  Start it with @kbd{M-x
+bandi-coot-start}, or type @code{start_ai_panels()} in its Python
+console.
+
+@item ``Bandicoot is not answering''
+The bridge file is left over from a session that has ended.  Start
+Bandicoot again.
+
+@item ``Bandicoot refused the token''
+Bandicoot was restarted while a request was under way.  Send the form
+again.
+
+@item ``unbound variable''
+The Scheme name has no matching Python function.  Check the spelling
+with @code{coot_apropos("word")} in the Python console of Bandicoot.
+A few Coot procedures have Scheme names that do not follow the usual
+pattern.  Call those by their Python names with
+@code{bandi-coot-send-python}.
+
+@item ``The special form @dots{} has no Scheme form''
+The form uses a part of Emacs Lisp that the translator does not cover.
+Compute that part in Emacs and splice in the result with a comma.
+@end table
+
+@node Limitations
+@chapter Limitations
+
+@cindex limitations
+The Scheme interpreter covers the subset that Coot scripts use.  It
+understands @code{define}, @code{lambda}, @code{let}, named @code{let},
+@code{let*}, @code{if}, @code{cond}, @code{case}, @code{and},
+@code{or}, @code{when}, @code{unless}, @code{do}, @code{while},
+@code{begin}, @code{set!}, and quoting, together with about one
+hundred list, string, and number procedures.  It has no macros,
+continuations, or tail-call optimization.
+
+The translator handles @code{&rest} in parameter lists but not
+@code{&optional}.
+
+@node Command and Key Index
+@unnumbered Command and Key Index
+
+@printindex fn
+
+@node Variable Index
+@unnumbered Variable Index
+
+@printindex vr
+
+@node Concept Index
+@unnumbered Concept Index
+
+@printindex cp
+
+@bye

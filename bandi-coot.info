@@ -1,0 +1,631 @@
+This is bandi-coot.info, produced by makeinfo version 7.3 from
+bandi-coot.texi.
+
+This manual is for bandi-coot version 0.1.0, an Emacs package that sends
+Emacs Lisp forms to the molecular model-building program Bandicoot (a
+fork of Coot) as Scheme.
+
+   Copyright © 2026 Blaine Mooers
+
+     You can redistribute this document and/or modify it under the terms
+     of the GNU General Public License as published by the Free Software
+     Foundation, either version 3 of the License, or (at your option)
+     any later version.
+
+     This document is distributed in the hope that it will be useful,
+     but WITHOUT ANY WARRANTY; without even the implied warranty of
+     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+     General Public License for more details.
+INFO-DIR-SECTION Emacs
+START-INFO-DIR-ENTRY
+* Bandi-coot: (bandi-coot).     Send Emacs Lisp forms to Coot as Scheme.
+END-INFO-DIR-ENTRY
+
+
+File: bandi-coot.info,  Node: Top,  Next: Introduction,  Up: (dir)
+
+Bandi-coot
+**********
+
+Bandi-coot lets you drive Bandicoot, the macOS-native fork of Coot 0.9,
+from Emacs.  You write Coot commands as Emacs Lisp forms.  The package
+translates each form into Scheme, sends it to a bridge that runs inside
+Bandicoot, and returns the value to Emacs as Lisp data.
+
+   This manual is for bandi-coot version 0.1.0.
+
+* Menu:
+
+* Introduction::            What the package does and how the parts fit.
+* Installation::            Requirements and setup.
+* Getting Started::         From a fresh Emacs to the first command.
+* Sending Forms::           The interactive commands and their keys.
+* Writing Forms::           How Emacs Lisp is translated to Scheme.
+* Lisp Interface::          Using the package from your own programs.
+* Org Babel::               Running Coot commands from Org source blocks.
+* AI Panels::               Opening the chatbot, agent, and wiring windows.
+* The Bridge::              How Emacs and Bandicoot talk, and security.
+* Customization::           User options.
+* Troubleshooting::         What the common errors mean.
+* Limitations::             What the Scheme interpreter does not do.
+* Command and Key Index::
+* Variable Index::
+* Concept Index::
+
+ -- The Detailed Node Listing --
+
+Writing Forms
+
+* Translation Table::       Emacs Lisp forms and their Scheme relatives.
+* Points of Care::          Four differences that deserve attention.
+* Splicing Values::         Inserting values that Emacs computes.
+
+
+File: bandi-coot.info,  Node: Introduction,  Next: Installation,  Prev: Top,  Up: Top
+
+1 Introduction
+**************
+
+Coot is scripted in Scheme and Python.  Emacs users think in Emacs Lisp.
+Bandi-coot closes the gap for the common case of calling Coot commands.
+A form such as
+
+     (bandi-coot (set-rotation-centre 12.0 4.5 -3.2))
+
+is translated to the Scheme text ‘(set-rotation-centre 12.0 4.5 -3.2)’
+and evaluated inside Bandicoot.  A form that returns a value gives that
+value back to Emacs.
+
+     (bandi-coot (molecule-name 0))
+          ⇒ "model.pdb"
+     (bandi-coot (mapcar #'molecule-name (list 0 1)))
+          ⇒ ("model.pdb" "map.mtz")
+
+   An analogy may help.  The package works like a pneumatic tube between
+two buildings.  Emacs rolls the form up as Scheme, the tube (a local
+HTTP connection) carries it, and Bandicoot unrolls it and does the work.
+
+   Bandicoot is built without Guile, so it cannot run Scheme by itself.
+The ‘bandicoot_ai’ extension that ships with the bridge therefore
+includes a small Scheme interpreter written in Python.  The interpreter
+maps every procedure name onto the matching Python function of the Coot
+API. For example, ‘(valid-model-molecule? 0)’ calls
+‘valid_model_molecule_qm(0)’.  Scheme lists are Python lists, ‘#t’ and
+‘#f’ are ‘True’ and ‘False’, and a ‘lambda’ is a Python callable.
+
+
+File: bandi-coot.info,  Node: Installation,  Next: Getting Started,  Prev: Introduction,  Up: Top
+
+2 Installation
+**************
+
+Bandi-coot needs Emacs 27.1 or newer and no packages from outside Emacs.
+It also needs a Bandicoot that carries the ‘bandicoot_ai’ extension,
+which provides the bridge and the ‘bcoot-ai’ launcher.
+
+   Add the package folder to the load path and load the libraries.
+
+     (add-to-list 'load-path "~/6112MooersLabGitHubLabRepos/bandi-coot-el")
+     (require 'bandi-coot)
+     (require 'ob-bandi-coot)   ; optional, for Org source blocks
+     (add-hook 'lisp-interaction-mode-hook #'bandi-coot-mode)
+
+   To read this manual inside Emacs with ‘C-h i’, add the package folder
+to the list of Info folders as well.
+
+     (add-to-list 'Info-directory-list
+                  "~/6112MooersLabGitHubLabRepos/bandi-coot-el")
+
+After that, ‘C-h i m Bandi-coot <RET>’ opens the manual.  When the
+Texinfo source changes, run ‘make info’ in the package folder to rebuild
+‘bandi-coot.info’ and the ‘dir’ file.
+
+
+File: bandi-coot.info,  Node: Getting Started,  Next: Sending Forms,  Prev: Installation,  Up: Top
+
+3 Getting Started
+*****************
+
+  1. Type ‘M-x bandi-coot-start’.  Bandicoot opens with its bridge
+     switched on.  Running ‘bcoot-ai’ in a terminal does the same thing
+     and also opens the AI panels in the web browser.
+
+  2. Open a scratch buffer and type ‘M-x bandi-coot-mode’.
+
+  3. Type a form, put point after it, and press ‘C-c ; e’.
+
+   The echo area shows what Bandicoot printed and the returned value.
+The buffer ‘*bandi-coot*’ keeps a log of the Scheme that was sent and
+what came back.
+
+ -- Command: bandi-coot-start &optional directory
+     Start Bandicoot with its bridge on.  The program is the value of
+     ‘bandi-coot-program’, and it receives the arguments in
+     ‘bandi-coot-program-arguments’.  With a prefix argument, the
+     command asks for the folder in which to start Bandicoot.  The
+     output of the program goes to the buffer ‘*bandicoot*’.
+
+ -- Command: bandi-coot-status
+     Report in the echo area whether Bandicoot answers and which
+     molecules it has loaded.  The command returns the status as an
+     alist.
+
+
+File: bandi-coot.info,  Node: Sending Forms,  Next: Writing Forms,  Prev: Getting Started,  Up: Top
+
+4 Sending Forms
+***************
+
+ -- Minor Mode: bandi-coot-mode
+     A minor mode that provides the key bindings below.  All keys sit
+     under the prefix ‘C-c ;’, which the option
+     ‘bandi-coot-keymap-prefix’ changes.
+
+‘C-c ; e’
+     Send the form before point (‘bandi-coot-eval-last-sexp’).
+
+‘C-c ; d’
+     Send the top-level form around point (‘bandi-coot-eval-defun’).
+
+‘C-c ; r’
+     Send every form in the region (‘bandi-coot-eval-region’).
+
+‘C-c ; b’
+     Send every form in the buffer (‘bandi-coot-eval-buffer’).
+
+‘C-c ; s’
+     Show the Scheme translation of the form before point without
+     sending it (‘bandi-coot-show-scheme’).  This is the way to learn
+     what a form will become.
+
+‘C-c ; l’
+     Show the log buffer (‘bandi-coot-show-log’).
+
+‘C-c ; f’
+     Open a coordinate file in Bandicoot (‘bandi-coot-load-file’).  From
+     Lisp, the function returns the new molecule number.
+
+‘C-c ; g’
+     Centre the view on a residue (‘bandi-coot-go-to-residue’).  The
+     command asks for the chain and the residue number.
+
+‘C-c ; c’
+‘C-c ; a’
+‘C-c ; w’
+     Open the chatbot, agent, or wiring window.  *Note AI Panels::.
+
+‘C-c ; ?’
+     Report the status of Bandicoot (‘bandi-coot-status’).
+
+   When several forms are sent together, they travel in one request and
+the value of the last form is reported.
+
+
+File: bandi-coot.info,  Node: Writing Forms,  Next: Lisp Interface,  Prev: Sending Forms,  Up: Top
+
+5 Writing Forms
+***************
+
+Coot commands keep their Scheme names, so the Scheme documentation of
+Coot applies directly.  The control structures of Emacs Lisp are
+converted to their Scheme relatives.
+
+* Menu:
+
+* Translation Table::       Emacs Lisp forms and their Scheme relatives.
+* Points of Care::          Four differences that deserve attention.
+* Splicing Values::         Inserting values that Emacs computes.
+
+
+File: bandi-coot.info,  Node: Translation Table,  Next: Points of Care,  Up: Writing Forms
+
+5.1 Translation Table
+=====================
+
+Emacs Lisp                       Scheme
+--------------------------------------------------------------------------
+‘t’, ‘nil’                       ‘#t’, ‘#f’
+‘(list)’                         the empty list
+‘(progn a b)’                    ‘(begin a b)’
+‘(setq x 1)’                     ‘(set! x 1)’
+‘(defvar x 1)’                   ‘(define x 1)’
+‘(defun f (a &rest more) ...)’   ‘(define (f a . more) ...)’
+‘(lambda (x) ...)’               ‘(lambda (x) ...)’
+‘(dolist (c xs) ...)’            ‘(for-each (lambda (c) ...) xs)’
+‘(dotimes (i n) ...)’            ‘(do ((i 0 (+ i 1))) ((>= i n)) ...)’
+‘(mapcar #'f xs)’                ‘(map f xs)’
+‘(funcall f a)’                  ‘(f a)’
+‘(nth 2 xs)’                     ‘(list-ref xs 2)’
+‘(concat a b)’                   ‘(string-append a b)’
+‘(equal a b)’                    ‘(equal? a b)’
+‘(/= a b)’                       ‘(not (= a b))’
+‘(number-sequence 1 5)’          ‘(iota (+ 1 (- 5 1)) 1)’
+‘(format "%d of %s" i s)’        ‘(format #f "~a of ~a" i s)’
+‘(message "n=%d" n)’             prints through ‘display’
+‘'(1 "a" b)’                     ‘'(1 "a" b)’
+‘[1 2 x]’                        ‘(list 1 2 x)’
+
+   The forms ‘let’, ‘let*’, ‘if’, ‘when’, ‘unless’, ‘cond’, ‘and’, ‘or’,
+‘not’, and ‘while’ keep their shape.  The extra else forms of an Emacs
+Lisp ‘if’ are wrapped in ‘begin’, and a final ‘t’ clause of ‘cond’
+becomes ‘else’.  The variable ‘bandi-coot-function-names’ holds the
+complete list of renamed functions.
+
+
+File: bandi-coot.info,  Node: Points of Care,  Next: Splicing Values,  Prev: Translation Table,  Up: Writing Forms
+
+5.2 Points of Care
+==================
+
+   • Write ‘(list)’ for an empty list because a bare ‘nil’ means false.
+
+   • Pass functions with ‘#'name’, not ‘'name’.  A quoted symbol is a
+     symbol in Scheme, not a procedure.
+
+   • Other Emacs macros are expanded first and then translated, so
+     ‘cl-incf’ works.  Special forms with no Scheme relative, for
+     example ‘save-excursion’, signal ‘bandi-coot-translation-error’.
+
+   • Division follows Scheme, so ‘(/ 7 2)’ is 3.5 in Bandicoot.
+
+
+File: bandi-coot.info,  Node: Splicing Values,  Prev: Points of Care,  Up: Writing Forms
+
+5.3 Splicing Values
+===================
+
+Forms inside ‘bandi-coot’ are not evaluated by Emacs.  To insert a value
+that Emacs computes, unquote it with a comma, as inside a backquote.
+
+     (bandi-coot (handle-read-draw-molecule ,(buffer-file-name)))
+
+     (let ((n 42))
+       (bandi-coot
+         (set-go-to-atom-chain-residue-atom-name "A" ,n " CA ")))
+
+   An unquoted list is spliced in as code.  Quote it when it is data.
+
+     (bandi-coot (length ',(number-sequence 1 5)))
+          ⇒ 5
+
+   The interactive commands treat commas the same way, so a form in a
+buffer may contain ‘,(buffer-file-name)’.
+
+
+File: bandi-coot.info,  Node: Lisp Interface,  Next: Org Babel,  Prev: Writing Forms,  Up: Top
+
+6 Lisp Interface
+****************
+
+ -- Macro: bandi-coot forms...
+     Translate FORMS to Scheme, send them to Bandicoot, and return the
+     value of the last one.  The forms are not evaluated by Emacs, apart
+     from the parts that are unquoted with a comma.  *Note Splicing
+     Values::.
+
+ -- Function: bandi-coot-send-form form
+     Translate the Emacs Lisp FORM to Scheme, send it, and return the
+     value.  Use this function when the form is held in a variable.
+
+ -- Function: bandi-coot-send-forms forms
+     Translate and send the list FORMS in one request.  Return the value
+     of the last form.
+
+ -- Function: bandi-coot-to-scheme form
+     Return the Scheme source text for FORM without sending it.
+
+          (bandi-coot-to-scheme '(dolist (c (chain-ids 0)) (print c)))
+               ⇒ "(for-each (lambda (c) (display c)) (chain-ids 0))"
+
+ -- Command: bandi-coot-send-scheme code
+     Send the Scheme source text CODE as it is and return the value.
+
+ -- Command: bandi-coot-send-python code
+     Send the Python source text CODE as it is and return the value.
+     This is the route to anything that the Scheme interpreter cannot
+     express.
+
+ -- Variable: bandi-coot-last-result
+     The complete reply to the most recent command, as an alist.  The
+     keys are ‘ok’, ‘value’, ‘repr’ (the value as Scheme or Python
+     text), ‘output’ (what Bandicoot printed), and ‘error’.
+
+   Values come back as Lisp data.  Scheme lists become Lisp lists, ‘#t’
+becomes ‘t’, and both ‘#f’ and an unspecified value become ‘nil’.
+
+   Errors arrive as Lisp conditions, all of which are children of
+‘bandi-coot-error’.
+
+‘bandi-coot-translation-error’
+     The form has no Scheme translation.  Nothing was sent.
+
+‘bandi-coot-connection-error’
+     The bridge did not answer or refused the request.
+
+‘bandi-coot-eval-error’
+     Bandicoot ran the code and reported a failure.  The message carries
+     the text of the error from Bandicoot.
+
+
+File: bandi-coot.info,  Node: Org Babel,  Next: AI Panels,  Prev: Lisp Interface,  Up: Top
+
+7 Org Babel
+***********
+
+After ‘(require 'ob-bandi-coot)’, source blocks with the language
+‘bandi-coot’ run in Bandicoot.  The body is Emacs Lisp by default and is
+translated to Scheme.
+
+     #+begin_src bandi-coot
+     (mapcar #'molecule-name (list 0 1))
+     #+end_src
+
+   The header argument ‘:lang scheme’ or ‘:lang python’ sends the body
+unchanged.  With ‘:results output’, the block returns what Bandicoot
+printed.
+
+     #+begin_src bandi-coot :lang python :results output
+     for imol in model_molecule_list():
+         print(imol, molecule_name(imol))
+     #+end_src
+
+   Blocks are edited in ‘emacs-lisp-mode’ when you press ‘C-c '’.
+
+
+File: bandi-coot.info,  Node: AI Panels,  Next: The Bridge,  Prev: Org Babel,  Up: Top
+
+8 AI Panels
+***********
+
+The ‘bandicoot_ai’ extension also serves three pages in the web browser.
+The chatbot answers questions, the agent carries out tasks by running
+Coot commands, and the wiring page chooses the model behind each of them
+(Ollama, Claude Code, or a hosted API). Three commands open these pages
+from Emacs.
+
+ -- Command: bandi-coot-open-chat
+     Open the chatbot window (‘C-c ; c’).
+
+ -- Command: bandi-coot-open-agent
+     Open the AI agent window (‘C-c ; a’).
+
+ -- Command: bandi-coot-open-wiring
+     Open the model wiring window (‘C-c ; w’).
+
+   The file ‘AI_PANELS.md’ in the Bandicoot folder documents the panels
+themselves.
+
+
+File: bandi-coot.info,  Node: The Bridge,  Next: Customization,  Prev: AI Panels,  Up: Top
+
+9 The Bridge
+************
+
+The bridge is a small web server inside Bandicoot that listens on
+127.0.0.1 only.  Each time it starts, it writes its port and a fresh
+random token to ‘~/.bandicoot-ai/bridge.json’, which only you can read.
+Emacs reads that file and sends the token with every request.  A request
+without the token is refused.
+
+   Commands run on the main thread of Bandicoot, so they are safe to mix
+with interactive work in the Bandicoot window.  A long command, such as
+a refinement, blocks further commands until it finishes.
+
+   The bridge runs when Bandicoot is started with ‘bcoot-ai’, or after
+‘start_ai_panels()’ is typed in the Python console of Bandicoot.
+
+
+File: bandi-coot.info,  Node: Customization,  Next: Troubleshooting,  Prev: The Bridge,  Up: Top
+
+10 Customization
+****************
+
+Type ‘M-x customize-group <RET> bandi-coot <RET>’ to see the options.
+
+ -- User Option: bandi-coot-program
+     The program that starts Bandicoot with the bridge switched on.  The
+     default is the ‘bcoot-ai’ launcher in
+     ‘~/software/bandicoot-0.3.1.2/bin’ when that file exists, and
+     otherwise ‘bcoot-ai’ on the search path.
+
+ -- User Option: bandi-coot-program-arguments
+     Arguments passed to the program by ‘bandi-coot-start’.  The
+     default, ‘("--no-browser")’, keeps the AI panels from opening.
+
+ -- User Option: bandi-coot-bridge-file
+     The file in which Bandicoot records the port and token of its
+     bridge.
+
+ -- User Option: bandi-coot-timeout
+     Seconds to wait for Bandicoot to finish a command.  The default is
+     600.
+
+ -- User Option: bandi-coot-keymap-prefix
+     The prefix key for the commands of ‘bandi-coot-mode’.  Set this
+     option before the package is loaded.
+
+ -- User Option: bandi-coot-log-buffer
+     The name of the buffer that records what was sent and what came
+     back.
+
+ -- Variable: bandi-coot-function-names
+     An alist of Emacs Lisp function names and the Scheme procedures
+     that replace them.  A name that is not listed is passed through
+     unchanged.  Add a pair to teach the translator a new rename.
+
+
+File: bandi-coot.info,  Node: Troubleshooting,  Next: Limitations,  Prev: Customization,  Up: Top
+
+11 Troubleshooting
+******************
+
+"No bridge file"
+     Bandicoot is not running with its bridge on.  Start it with ‘M-x
+     bandi-coot-start’, or type ‘start_ai_panels()’ in its Python
+     console.
+
+"Bandicoot is not answering"
+     The bridge file is left over from a session that has ended.  Start
+     Bandicoot again.
+
+"Bandicoot refused the token"
+     Bandicoot was restarted while a request was under way.  Send the
+     form again.
+
+"unbound variable"
+     The Scheme name has no matching Python function.  Check the
+     spelling with ‘coot_apropos("word")’ in the Python console of
+     Bandicoot.  A few Coot procedures have Scheme names that do not
+     follow the usual pattern.  Call those by their Python names with
+     ‘bandi-coot-send-python’.
+
+"The special form ... has no Scheme form"
+     The form uses a part of Emacs Lisp that the translator does not
+     cover.  Compute that part in Emacs and splice in the result with a
+     comma.
+
+
+File: bandi-coot.info,  Node: Limitations,  Next: Command and Key Index,  Prev: Troubleshooting,  Up: Top
+
+12 Limitations
+**************
+
+The Scheme interpreter covers the subset that Coot scripts use.  It
+understands ‘define’, ‘lambda’, ‘let’, named ‘let’, ‘let*’, ‘if’,
+‘cond’, ‘case’, ‘and’, ‘or’, ‘when’, ‘unless’, ‘do’, ‘while’, ‘begin’,
+‘set!’, and quoting, together with about one hundred list, string, and
+number procedures.  It has no macros, continuations, or tail-call
+optimization.
+
+   The translator handles ‘&rest’ in parameter lists but not
+‘&optional’.
+
+
+File: bandi-coot.info,  Node: Command and Key Index,  Next: Variable Index,  Prev: Limitations,  Up: Top
+
+Command and Key Index
+*********************
+
+ [index ]
+* Menu:
+
+* bandi-coot:                            Lisp Interface.       (line  6)
+* bandi-coot-eval-buffer:                Sending Forms.        (line 21)
+* bandi-coot-eval-defun:                 Sending Forms.        (line 15)
+* bandi-coot-eval-last-sexp:             Sending Forms.        (line 12)
+* bandi-coot-eval-region:                Sending Forms.        (line 18)
+* bandi-coot-go-to-residue:              Sending Forms.        (line 36)
+* bandi-coot-load-file:                  Sending Forms.        (line 32)
+* bandi-coot-mode:                       Sending Forms.        (line  6)
+* bandi-coot-open-agent:                 AI Panels.            (line 15)
+* bandi-coot-open-chat:                  AI Panels.            (line 12)
+* bandi-coot-open-wiring:                AI Panels.            (line 18)
+* bandi-coot-send-form:                  Lisp Interface.       (line 12)
+* bandi-coot-send-forms:                 Lisp Interface.       (line 16)
+* bandi-coot-send-python:                Lisp Interface.       (line 29)
+* bandi-coot-send-scheme:                Lisp Interface.       (line 26)
+* bandi-coot-show-log:                   Sending Forms.        (line 29)
+* bandi-coot-show-scheme:                Sending Forms.        (line 24)
+* bandi-coot-start:                      Getting Started.      (line 18)
+* bandi-coot-status:                     Getting Started.      (line 25)
+* bandi-coot-to-scheme:                  Lisp Interface.       (line 20)
+* C-c ; ?:                               Sending Forms.        (line 45)
+* C-c ; a:                               Sending Forms.        (line 42)
+* C-c ; b:                               Sending Forms.        (line 21)
+* C-c ; c:                               Sending Forms.        (line 42)
+* C-c ; d:                               Sending Forms.        (line 15)
+* C-c ; e:                               Sending Forms.        (line 12)
+* C-c ; f:                               Sending Forms.        (line 32)
+* C-c ; g:                               Sending Forms.        (line 36)
+* C-c ; l:                               Sending Forms.        (line 29)
+* C-c ; r:                               Sending Forms.        (line 18)
+* C-c ; s:                               Sending Forms.        (line 24)
+* C-c ; w:                               Sending Forms.        (line 42)
+
+
+File: bandi-coot.info,  Node: Variable Index,  Next: Concept Index,  Prev: Command and Key Index,  Up: Top
+
+Variable Index
+**************
+
+ [index ]
+* Menu:
+
+* bandi-coot-bridge-file:                Customization.        (line 18)
+* bandi-coot-function-names:             Customization.        (line 34)
+* bandi-coot-keymap-prefix:              Customization.        (line 26)
+* bandi-coot-last-result:                Lisp Interface.       (line 34)
+* bandi-coot-log-buffer:                 Customization.        (line 30)
+* bandi-coot-program:                    Customization.        (line  8)
+* bandi-coot-program-arguments:          Customization.        (line 14)
+* bandi-coot-timeout:                    Customization.        (line 22)
+
+
+File: bandi-coot.info,  Node: Concept Index,  Prev: Variable Index,  Up: Top
+
+Concept Index
+*************
+
+ [index ]
+* Menu:
+
+* agent:                                 AI Panels.            (line  6)
+* API:                                   Lisp Interface.       (line  6)
+* bridge:                                The Bridge.           (line  6)
+* chatbot:                               AI Panels.            (line  6)
+* comma, splicing with:                  Splicing Values.      (line  6)
+* conditions:                            Lisp Interface.       (line 42)
+* customization:                         Customization.        (line  6)
+* empty list:                            Points of Care.       (line  6)
+* errors:                                Lisp Interface.       (line 42)
+* false versus empty list:               Points of Care.       (line  6)
+* Guile, absence of:                     Introduction.         (line 25)
+* Info manual, installing:               Installation.         (line 17)
+* installation:                          Installation.         (line  6)
+* key bindings:                          Sending Forms.        (line  6)
+* limitations:                           Limitations.          (line  6)
+* minor mode:                            Sending Forms.        (line  6)
+* Org Babel:                             Org Babel.            (line  6)
+* overview:                              Introduction.         (line  6)
+* pneumatic tube analogy:                Introduction.         (line  6)
+* quick start:                           Getting Started.      (line  6)
+* requirements:                          Installation.         (line  6)
+* return values:                         Lisp Interface.       (line 39)
+* Scheme interpreter:                    Introduction.         (line 25)
+* security:                              The Bridge.           (line  6)
+* source blocks:                         Org Babel.            (line  6)
+* token:                                 The Bridge.           (line  6)
+* translation rules:                     Writing Forms.        (line  6)
+* troubleshooting:                       Troubleshooting.      (line  6)
+* unquote:                               Splicing Values.      (line  6)
+* wiring:                                AI Panels.            (line  6)
+
+
+Tag Table:
+Node: Top918
+Node: Introduction2454
+Node: Installation3834
+Node: Getting Started4887
+Node: Sending Forms6081
+Node: Writing Forms7600
+Node: Translation Table8126
+Node: Points of Care9970
+Node: Splicing Values10620
+Node: Lisp Interface11328
+Node: Org Babel13424
+Node: AI Panels14190
+Node: The Bridge14951
+Node: Customization15735
+Node: Troubleshooting17174
+Node: Limitations18258
+Node: Command and Key Index18902
+Node: Variable Index21413
+Node: Concept Index22160
+
+End Tag Table
+
+
+Local Variables:
+coding: utf-8
+Info-documentlanguage: en
+End:
