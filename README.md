@@ -19,7 +19,9 @@ Emacs rolls the form up as Scheme, the tube (a local HTTP connection) carries it
 
 Bandicoot is built without Guile, so it cannot run Scheme by itself.
 The `bandicoot_ai` extension therefore includes a small Scheme interpreter written in Python.
-The interpreter maps every procedure name onto the matching Python function of the Coot API.
+This extension is still under development; contact the developer for early access.
+
+The interpreter maps each procedure name to the matching Python function in the Coot API.
 For example, `(valid-model-molecule? 0)` becomes `valid_model_molecule_qm(0)`.
 Scheme lists are Python lists, `#t` and `#f` are `True` and `False`, and a `lambda` is a Python callable.
 
@@ -161,7 +163,7 @@ The header argument `:lang scheme` or `:lang python` sends the body unchanged.
 The bridge listens on 127.0.0.1 only.
 Each time it starts, it writes its port and a fresh random token to `~/.bandicoot-ai/bridge.json`, which only you can read.
 Emacs reads that file and sends the token with every request.
-Commands run on the main thread of Bandicoot, so they are safe to mix with interactive work.
+Commands run on Bandicoot's main thread, so they are safe to mix with interactive work.
 
 ## Tests
 
