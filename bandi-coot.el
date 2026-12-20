@@ -100,6 +100,12 @@ Set this before the package is loaded."
 
 ;;;; Translation from Emacs Lisp to Scheme
 
+;; `bandi-coot--translate' is the dispatcher.  It recognizes the shape
+;; of a form and hands the pieces to a helper, which returns Scheme
+;; text.  The helpers call the dispatcher again for nested forms.  They
+;; are grouped below as atoms and quoted data, pieces of forms, binding
+;; forms, control structures, list and number operations, and text.
+
 (defconst bandi-coot-function-names
   '((progn . "begin") (mapcar . "map") (mapc . "for-each")
     (concat . "string-append") (equal . "equal?") (eq . "eq?")
@@ -122,20 +128,23 @@ Set this before the package is loaded."
 A name that is not listed is passed through unchanged, which is what
 you want for the Coot commands themselves.")
 
-(defun bandi-coot--fail (format-string &rest args)
+(defun bandi-coot--cannot-translate (format-string &rest args)
   "Signal a translation error built from FORMAT-STRING and ARGS."
   (signal 'bandi-coot-translation-error
           (list (apply #'format format-string args))))
 
-(defun bandi-coot--symbol (symbol)
+(defun bandi-coot--function-name (symbol)
   "Return the Scheme name for the function SYMBOL."
   (or (cdr (assq symbol bandi-coot-function-names))
       (symbol-name symbol)))
 
+;;; Atoms and quoted data
+
 (defun bandi-coot--number (number)
   "Return the Scheme text for NUMBER."
   (cond ((integerp number) (number-to-string number))
-        ((isnan number) (bandi-coot--fail "NaN has no Scheme form here"))
+        ((isnan number)
+         (bandi-coot--cannot-translate "NaN has no Scheme form here"))
         ((= number 1.0e+INF) "1e308")
         ((= number -1.0e+INF) "-1e308")
         (t (number-to-string number))))
@@ -152,39 +161,53 @@ you want for the Coot commands themselves.")
         ((symbolp datum) (symbol-name datum))
         ((numberp datum) (bandi-coot--number datum))
         ((stringp datum) (bandi-coot--string datum))
-        ((vectorp datum)
-         (bandi-coot--datum (append datum nil)))
-        ((consp datum)
-         (let ((parts nil) (tail datum))
-           (while (consp tail)
-             (push (bandi-coot--datum (car tail)) parts)
-             (setq tail (cdr tail)))
-           (when tail
-             (push "." parts)
-             (push (bandi-coot--datum tail) parts))
-           (concat "(" (string-join (nreverse parts) " ") ")")))
-        (t (bandi-coot--fail "No Scheme form for %S" datum))))
+        ((vectorp datum) (bandi-coot--datum (append datum nil)))
+        ((consp datum) (bandi-coot--quoted-list datum))
+        (t (bandi-coot--cannot-translate "No Scheme form for %S" datum))))
+
+(defun bandi-coot--quoted-list (list)
+  "Return the Scheme text for the quoted LIST, which may be dotted."
+  (let ((parts nil) (tail list))
+    (while (consp tail)
+      (push (bandi-coot--datum (car tail)) parts)
+      (setq tail (cdr tail)))
+    (when tail
+      (push "." parts)
+      (push (bandi-coot--datum tail) parts))
+    (concat "(" (string-join (nreverse parts) " ") ")")))
+
+(defun bandi-coot--splice-p (datum)
+  "Return non-nil when DATUM is a ,@ form inside a backquote."
+  (eq (car-safe datum) '\,@))
 
 (defun bandi-coot--backquote (datum)
   "Return Scheme code that builds the backquoted DATUM."
-  (cond ((and (consp datum) (eq (car datum) '\,))
+  (cond ((eq (car-safe datum) '\,)
          (bandi-coot--translate (cadr datum)))
-        ((and (consp datum) (proper-list-p datum))
-         (if (cl-some (lambda (x) (and (consp x) (eq (car x) '\,@))) datum)
-             (format "(append %s)"
-                     (mapconcat
-                      (lambda (x)
-                        (if (and (consp x) (eq (car x) '\,@))
-                            (bandi-coot--translate (cadr x))
-                          (format "(list %s)" (bandi-coot--backquote x))))
-                      datum " "))
-           (format "(list %s)"
-                   (mapconcat #'bandi-coot--backquote datum " "))))
-        (t (concat "'" (bandi-coot--datum datum)))))
+        ((not (and (consp datum) (proper-list-p datum)))
+         (concat "'" (bandi-coot--datum datum)))
+        ((cl-some #'bandi-coot--splice-p datum)
+         (format "(append %s)"
+                 (mapconcat #'bandi-coot--backquote-segment datum " ")))
+        (t (format "(list %s)"
+                   (mapconcat #'bandi-coot--backquote datum " ")))))
+
+(defun bandi-coot--backquote-segment (item)
+  "Return Scheme code for the list that ITEM becomes in a spliced backquote."
+  (if (bandi-coot--splice-p item)
+      (bandi-coot--translate (cadr item))
+    (format "(list %s)" (bandi-coot--backquote item))))
+
+;;; Pieces of forms
 
 (defun bandi-coot--body (forms)
   "Translate FORMS and join them with spaces."
   (mapconcat #'bandi-coot--translate forms " "))
+
+(defun bandi-coot--nonempty-body (forms)
+  "Translate FORMS as a body, using #f when there are none.
+Scheme requires at least one expression where Emacs Lisp allows none."
+  (bandi-coot--body (or forms '(nil))))
 
 (defun bandi-coot--call (head args)
   "Return a Scheme call of the text HEAD on the translated forms ARGS."
@@ -192,14 +215,16 @@ you want for the Coot commands themselves.")
       (format "(%s %s)" head (bandi-coot--body args))
     (format "(%s)" head)))
 
-(defun bandi-coot--one (forms)
+(defun bandi-coot--single-expression (forms)
   "Translate FORMS into a single Scheme expression."
   (cond ((null forms) "#f")
         ((null (cdr forms)) (bandi-coot--translate (car forms)))
         (t (format "(begin %s)" (bandi-coot--body forms)))))
 
-(defun bandi-coot--arglist (args)
-  "Return the Scheme parameter list for the Emacs Lisp ARGS."
+;;; Binding forms
+
+(defun bandi-coot--parameters (args)
+  "Return the Scheme parameters for the Emacs Lisp ARGS, without parentheses."
   (let ((parts nil))
     (while args
       (pcase (car args)
@@ -208,10 +233,49 @@ you want for the Coot commands themselves.")
          (push (symbol-name (cadr args)) parts)
          (setq args nil))
         ('&optional
-         (bandi-coot--fail "&optional has no Scheme form; use &rest"))
+         (bandi-coot--cannot-translate
+          "&optional has no Scheme form; use &rest"))
         (arg (push (symbol-name arg) parts)
              (setq args (cdr args)))))
-    (concat "(" (string-join (nreverse parts) " ") ")")))
+    (string-join (nreverse parts) " ")))
+
+(defun bandi-coot--lambda (args body)
+  "Return a Scheme lambda with the parameters ARGS and the forms BODY."
+  (format "(lambda (%s) %s)" (bandi-coot--parameters args)
+          (bandi-coot--nonempty-body body)))
+
+(defun bandi-coot--defun (name args body)
+  "Return a Scheme procedure definition of NAME with ARGS and BODY."
+  (let* ((name (symbol-name name))
+         (parameters (bandi-coot--parameters args))
+         (signature (if (string-empty-p parameters)
+                        name
+                      (concat name " " parameters))))
+    (format "(define (%s) %s)" signature
+            (bandi-coot--nonempty-body
+             (bandi-coot--strip-defun-body body)))))
+
+(defun bandi-coot--strip-defun-body (body)
+  "Drop a docstring and an `interactive' form from the defun BODY."
+  (when (and (stringp (car body)) (cdr body))
+    (setq body (cdr body)))
+  (when (eq (car-safe (car body)) 'interactive)
+    (setq body (cdr body)))
+  body)
+
+(defun bandi-coot--setq (form)
+  "Return the Scheme assignments for the `setq' FORM."
+  (let ((pairs (cdr form)))
+    (when (cl-oddp (length pairs))
+      (bandi-coot--cannot-translate "setq needs pairs: %S" form))
+    (let ((assignments
+           (cl-loop for (name value) on pairs by #'cddr
+                    collect (format "(set! %s %s)" name
+                                    (bandi-coot--translate value)))))
+      (cond ((null assignments) "#f")
+            ((cdr assignments)
+             (format "(begin %s)" (string-join assignments " ")))
+            (t (car assignments))))))
 
 (defun bandi-coot--bindings (bindings)
   "Return the Scheme text for the let BINDINGS."
@@ -224,6 +288,51 @@ you want for the Coot commands themselves.")
                (format "(%s #f)" binding)))
            bindings " ")
           ")"))
+
+;;; Control structures
+
+(defun bandi-coot--if (test then else)
+  "Return a Scheme if of TEST and THEN, with the list of forms ELSE."
+  (let ((test (bandi-coot--translate test))
+        (then (bandi-coot--translate then)))
+    (if else
+        (format "(if %s %s %s)" test then
+                (bandi-coot--single-expression else))
+      (format "(if %s %s)" test then))))
+
+(defun bandi-coot--cond-clause (clause)
+  "Return the Scheme text for one `cond' CLAUSE."
+  (let ((test (car clause)) (body (cdr clause)))
+    (cond ((null body) (format "(%s)" (bandi-coot--translate test)))
+          ((eq test t) (format "(else %s)" (bandi-coot--body body)))
+          (t (format "(%s %s)" (bandi-coot--translate test)
+                     (bandi-coot--body body))))))
+
+(defun bandi-coot--dolist (var list body)
+  "Return a Scheme for-each that binds VAR to each item of LIST in BODY."
+  (format "(for-each (lambda (%s) %s) %s)" var
+          (bandi-coot--nonempty-body body)
+          (bandi-coot--translate list)))
+
+(defun bandi-coot--dotimes (var count body)
+  "Return a Scheme do loop that counts VAR from 0 up to COUNT around BODY."
+  (format "(do ((%s 0 (+ %s 1))) ((>= %s %s)) %s)" var var var
+          (bandi-coot--translate count)
+          (bandi-coot--nonempty-body body)))
+
+;;; List and number operations
+
+(defun bandi-coot--list-at (procedure list index)
+  "Return a call of the Scheme PROCEDURE on LIST and INDEX, in that order."
+  (bandi-coot--call procedure (list list index)))
+
+(defun bandi-coot--number-sequence (from to)
+  "Return a Scheme iota that counts from FROM up to and including TO."
+  (let ((from (bandi-coot--translate from)))
+    (format "(iota (+ 1 (- %s %s)) %s)" (bandi-coot--translate to)
+            from from)))
+
+;;; Text
 
 (defun bandi-coot--format-string (string)
   "Convert the `format' control STRING to a Scheme format string."
@@ -241,23 +350,37 @@ you want for the Coot commands themselves.")
 (defun bandi-coot--format (control args)
   "Return a Scheme format call for CONTROL and ARGS."
   (unless (stringp control)
-    (bandi-coot--fail "The format string must be a literal string"))
+    (bandi-coot--cannot-translate "The format string must be a literal string"))
   (bandi-coot--call
    (concat "format #f "
            (bandi-coot--string (bandi-coot--format-string control)))
    args))
 
-(defun bandi-coot--strip-defun-body (body)
-  "Drop a docstring and an `interactive' form from the defun BODY."
-  (when (and (stringp (car body)) (cdr body))
-    (setq body (cdr body)))
-  (when (eq (car-safe (car body)) 'interactive)
-    (setq body (cdr body)))
-  (or body '(nil)))
+;;; Dispatcher
+
+(defun bandi-coot--named-call (form)
+  "Translate FORM, whose head is a symbol without a clause of its own.
+Macros outside `bandi-coot-function-names' are expanded one step and
+translated again.  Special forms outside that list are refused."
+  (let* ((head (car form))
+         (renamed (assq head bandi-coot-function-names)))
+    (cond ((and (macrop head) (not renamed))
+           (let ((expansion (macroexpand-1 form)))
+             (when (eq expansion form)
+               (bandi-coot--cannot-translate
+                "Cannot translate the macro %s" head))
+             (bandi-coot--translate expansion)))
+          ((and (special-form-p head) (not renamed))
+           (bandi-coot--cannot-translate
+            "The special form %s has no Scheme form" head))
+          (t (bandi-coot--call (bandi-coot--function-name head)
+                               (cdr form))))))
 
 (defun bandi-coot--translate (form)
-  "Return the Scheme text for the Emacs Lisp FORM."
+  "Return the Scheme text for the Emacs Lisp FORM.
+The first matching clause wins, so the general calls come last."
   (pcase form
+    ;; Atoms
     ('nil "#f")
     ('t "#t")
     ((pred keywordp) (concat "'" (substring (symbol-name form) 1)))
@@ -266,104 +389,55 @@ you want for the Coot commands themselves.")
     ((pred stringp) (bandi-coot--string form))
     ((pred vectorp)
      (format "(list %s)" (bandi-coot--body (append form nil))))
+    ;; Quoting
     (`(quote ,datum) (concat "'" (bandi-coot--datum datum)))
     (`(function ,fn)
-     (if (symbolp fn) (bandi-coot--symbol fn) (bandi-coot--translate fn)))
+     (if (symbolp fn)
+         (bandi-coot--function-name fn)
+       (bandi-coot--translate fn)))
     (`(,'\` ,datum) (bandi-coot--backquote datum))
     (`(,(or '\, '\,@) . ,_)
-     (bandi-coot--fail "Unquote outside a backquote: %S" form))
-    (`(setq . ,pairs)
-     (when (cl-oddp (length pairs))
-       (bandi-coot--fail "setq needs pairs: %S" form))
-     (let ((sets (cl-loop for (name value) on pairs by #'cddr
-                          collect (format "(set! %s %s)" name
-                                          (bandi-coot--translate value)))))
-       (if (cdr sets)
-           (format "(begin %s)" (string-join sets " "))
-         (car sets))))
+     (bandi-coot--cannot-translate "Unquote outside a backquote: %S" form))
+    ;; Binding forms
+    (`(setq . ,_) (bandi-coot--setq form))
     (`(,(or 'defvar 'defconst 'defvar-local) ,name . ,rest)
      (format "(define %s %s)" name (bandi-coot--translate (car rest))))
-    (`(defun ,name ,args . ,body)
-     (format "(define %s %s)"
-             (concat "(" (symbol-name name)
-                     (let ((params (substring (bandi-coot--arglist args)
-                                              1 -1)))
-                       (if (string-empty-p params) "" (concat " " params)))
-                     ")")
-             (bandi-coot--body (bandi-coot--strip-defun-body body))))
-    (`(lambda ,args . ,body)
-     (format "(lambda %s %s)" (bandi-coot--arglist args)
-             (bandi-coot--body (or body '(nil)))))
+    (`(defun ,name ,args . ,body) (bandi-coot--defun name args body))
+    (`(lambda ,args . ,body) (bandi-coot--lambda args body))
     (`(,(and (or 'let 'let*) head) ,bindings . ,body)
      (format "(%s %s %s)" head (bandi-coot--bindings bindings)
-             (bandi-coot--body (or body '(nil)))))
-    (`(if ,test ,then . ,else)
-     (if else
-         (format "(if %s %s %s)" (bandi-coot--translate test)
-                 (bandi-coot--translate then) (bandi-coot--one else))
-       (format "(if %s %s)" (bandi-coot--translate test)
-               (bandi-coot--translate then))))
+             (bandi-coot--nonempty-body body)))
+    ;; Control structures
+    (`(if ,test ,then . ,else) (bandi-coot--if test then else))
     (`(,(and (or 'when 'unless 'while) head) ,test . ,body)
      (format "(%s %s %s)" head (bandi-coot--translate test)
-             (bandi-coot--body (or body '(nil)))))
+             (bandi-coot--nonempty-body body)))
     (`(cond . ,clauses)
-     (format "(cond %s)"
-             (mapconcat
-              (lambda (clause)
-                (let ((test (car clause)) (body (cdr clause)))
-                  (cond ((and (eq test t) body)
-                         (format "(else %s)" (bandi-coot--body body)))
-                        (body (format "(%s %s)" (bandi-coot--translate test)
-                                      (bandi-coot--body body)))
-                        (t (format "(%s)" (bandi-coot--translate test))))))
-              clauses " ")))
+     (format "(cond %s)" (mapconcat #'bandi-coot--cond-clause clauses " ")))
     (`(,(and (or 'and 'or) head) . ,args)
      (bandi-coot--call (symbol-name head) args))
-    (`(not ,arg) (format "(not %s)" (bandi-coot--translate arg)))
-    (`(dolist (,var ,list . ,_) . ,body)
-     (format "(for-each (lambda (%s) %s) %s)" var
-             (bandi-coot--body (or body '(nil)))
-             (bandi-coot--translate list)))
+    (`(not ,arg) (bandi-coot--call "not" (list arg)))
+    (`(dolist (,var ,list . ,_) . ,body) (bandi-coot--dolist var list body))
     (`(dotimes (,var ,count . ,_) . ,body)
-     (format "(do ((%s 0 (+ %s 1))) ((>= %s %s)) %s)" var var var
-             (bandi-coot--translate count)
-             (bandi-coot--body (or body '(nil)))))
+     (bandi-coot--dotimes var count body))
     (`(funcall ,fn . ,args)
      (bandi-coot--call (bandi-coot--translate fn) args))
-    (`(nth ,index ,list)
-     (format "(list-ref %s %s)" (bandi-coot--translate list)
-             (bandi-coot--translate index)))
-    (`(elt ,list ,index)
-     (format "(list-ref %s %s)" (bandi-coot--translate list)
-             (bandi-coot--translate index)))
-    (`(nthcdr ,index ,list)
-     (format "(list-tail %s %s)" (bandi-coot--translate list)
-             (bandi-coot--translate index)))
-    (`(/= ,a ,b)
-     (format "(not (= %s %s))" (bandi-coot--translate a)
-             (bandi-coot--translate b)))
-    (`(number-sequence ,from ,to)
-     (let ((from (bandi-coot--translate from)))
-       (format "(iota (+ 1 (- %s %s)) %s)" (bandi-coot--translate to)
-               from from)))
+    ;; List and number operations
+    (`(nth ,index ,list) (bandi-coot--list-at "list-ref" list index))
+    (`(elt ,list ,index) (bandi-coot--list-at "list-ref" list index))
+    (`(nthcdr ,index ,list) (bandi-coot--list-at "list-tail" list index))
+    (`(/= ,a ,b) (format "(not %s)" (bandi-coot--call "=" (list a b))))
+    (`(number-sequence ,from ,to) (bandi-coot--number-sequence from to))
+    ;; Text
     (`(format ,control . ,args) (bandi-coot--format control args))
     (`(message ,control . ,args)
      (format "(begin (display %s) (newline))"
              (bandi-coot--format control args)))
-    (`(,(and (pred symbolp) head) . ,args)
-     (cond ((and (macrop head)
-                 (not (assq head bandi-coot-function-names)))
-            (let ((expansion (macroexpand-1 form)))
-              (when (eq expansion form)
-                (bandi-coot--fail "Cannot translate the macro %s" head))
-              (bandi-coot--translate expansion)))
-           ((and (special-form-p head)
-                 (not (assq head bandi-coot-function-names)))
-            (bandi-coot--fail "The special form %s has no Scheme form" head))
-           (t (bandi-coot--call (bandi-coot--symbol head) args))))
+    ;; Every other call
+    (`(,(pred symbolp) . ,_) (bandi-coot--named-call form))
     (`(,(and (pred consp) head) . ,args)
      (bandi-coot--call (bandi-coot--translate head) args))
-    (_ (bandi-coot--fail "Cannot translate %S" form))))
+    (_ (bandi-coot--cannot-translate "Cannot translate %S" form))))
 
 ;;;###autoload
 (defun bandi-coot-to-scheme (form)
@@ -377,13 +451,17 @@ Write (list) for an empty list, because a bare nil means false."
 
 ;;;; Talking to the bridge
 
-(defun bandi-coot--bridge ()
+(defun bandi-coot--connection-fail (format-string &rest args)
+  "Signal a connection error built from FORMAT-STRING and ARGS."
+  (signal 'bandi-coot-connection-error
+          (list (apply #'format format-string args))))
+
+(defun bandi-coot--read-bridge-file ()
   "Return the bridge description as an alist, or signal an error."
   (unless (file-readable-p bandi-coot-bridge-file)
-    (signal 'bandi-coot-connection-error
-            (list (format "No bridge file at %s.  Start Bandicoot with \
+    (bandi-coot--connection-fail "No bridge file at %s.  Start Bandicoot with \
 M-x bandi-coot-start (or bcoot-ai), or run start_ai_panels() in its \
-Python console" bandi-coot-bridge-file))))
+Python console" bandi-coot-bridge-file))
   (with-temp-buffer
     (insert-file-contents bandi-coot-bridge-file)
     (let ((json-object-type 'alist) (json-key-type 'symbol))
@@ -402,7 +480,19 @@ Python console" bandi-coot-bridge-file))))
 (defun bandi-coot--request (path &optional payload)
   "Send PAYLOAD (an alist) to the bridge PATH and return the reply alist.
 A request without PAYLOAD is a GET."
-  (let* ((bridge (bandi-coot--bridge))
+  (let ((buffer (bandi-coot--fetch path payload)))
+    (unless buffer
+      (bandi-coot--connection-fail
+       "Bandicoot is not answering.  Is it still running?"))
+    (unwind-protect
+        (with-current-buffer buffer
+          (bandi-coot--read-response))
+      (kill-buffer buffer))))
+
+(defun bandi-coot--fetch (path payload)
+  "Send PAYLOAD to the bridge PATH and return the HTTP response buffer.
+Return nil when no response arrives within `bandi-coot-timeout'."
+  (let* ((bridge (bandi-coot--read-bridge-file))
          (url (format "http://127.0.0.1:%d/api/%s"
                       (alist-get 'port bridge) path))
          (url-request-method (if payload "POST" "GET"))
@@ -412,41 +502,30 @@ A request without PAYLOAD is a GET."
          (url-request-data (and payload (bandi-coot--json-encode payload)))
          (url-proxy-services nil)
          (url-show-status nil)
-         (url-automatic-caching nil)
-         (buffer (condition-case err
-                     (url-retrieve-synchronously url t t bandi-coot-timeout)
-                   (error
-                    (signal 'bandi-coot-connection-error
-                            (list (error-message-string err)))))))
-    (unless buffer
-      (signal 'bandi-coot-connection-error
-              (list "Bandicoot is not answering.  Is it still running?")))
-    (unwind-protect
-        (with-current-buffer buffer
-          (unless (and (boundp 'url-http-end-of-headers)
-                       url-http-end-of-headers)
-            (signal 'bandi-coot-connection-error
-                    (list "Bandicoot is not answering.  Is it running?")))
-          (let* ((status url-http-response-status)
-                 (text (decode-coding-string
-                        (buffer-substring-no-properties
-                         (min (point-max) (1+ url-http-end-of-headers))
-                         (point-max))
-                        'utf-8))
-                 (reply (condition-case nil
-                            (bandi-coot--json-decode text)
-                          (error nil))))
-            (cond ((eq status 401)
-                   (signal 'bandi-coot-connection-error
-                           (list "Bandicoot refused the token.  It may have \
-been restarted; try again")))
-                  ((not (eq status 200))
-                   (signal 'bandi-coot-connection-error
-                           (list (format "HTTP %s: %s" status
-                                         (or (alist-get 'error reply)
-                                             text)))))
-                  (t reply))))
-      (kill-buffer buffer))))
+         (url-automatic-caching nil))
+    (condition-case err
+        (url-retrieve-synchronously url t t bandi-coot-timeout)
+      (error
+       (bandi-coot--connection-fail "%s" (error-message-string err))))))
+
+(defun bandi-coot--read-response ()
+  "Return the reply alist from the HTTP response in the current buffer."
+  (unless (bound-and-true-p url-http-end-of-headers)
+    (bandi-coot--connection-fail
+     "Bandicoot is not answering.  Is it running?"))
+  (let* ((status url-http-response-status)
+         (body-start (min (point-max) (1+ url-http-end-of-headers)))
+         (text (decode-coding-string
+                (buffer-substring-no-properties body-start (point-max))
+                'utf-8))
+         (reply (ignore-errors (bandi-coot--json-decode text))))
+    (pcase status
+      (200 reply)
+      (401 (bandi-coot--connection-fail
+            "Bandicoot refused the token.  It may have \
+been restarted; try again"))
+      (_ (bandi-coot--connection-fail
+          "HTTP %s: %s" status (or (alist-get 'error reply) text))))))
 
 (defvar bandi-coot-last-result nil
   "The complete reply to the most recent command, as an alist.
@@ -454,21 +533,21 @@ The keys are ok, value, repr, output and error.")
 
 (defun bandi-coot--log (language code reply)
   "Record that CODE in LANGUAGE was sent and that REPLY came back."
-  (with-current-buffer (get-buffer-create bandi-coot-log-buffer)
-    (let ((inhibit-read-only t))
-      (goto-char (point-max))
-      (insert (format ";; %s  [%s]\n%s\n" (format-time-string "%H:%M:%S")
-                      language code))
-      (let ((output (alist-get 'output reply)))
-        (when (and output (not (string-empty-p output)))
-          (insert (string-trim-right output) "\n")))
-      (if (alist-get 'ok reply)
-          (insert "=> " (let ((repr (alist-get 'repr reply)))
-                          (if (string-empty-p (or repr "")) "(no value)" repr))
-                  "\n\n")
-        (insert "!! " (or (alist-get 'error reply) "error") "\n\n")))
-    (unless (derived-mode-p 'special-mode)
-      (special-mode))))
+  (let ((output (or (alist-get 'output reply) ""))
+        (repr (or (alist-get 'repr reply) "")))
+    (with-current-buffer (get-buffer-create bandi-coot-log-buffer)
+      (let ((inhibit-read-only t))
+        (goto-char (point-max))
+        (insert (format ";; %s  [%s]\n%s\n" (format-time-string "%H:%M:%S")
+                        language code))
+        (unless (string-empty-p output)
+          (insert (string-trim-right output) "\n"))
+        (if (alist-get 'ok reply)
+            (insert "=> " (if (string-empty-p repr) "(no value)" repr))
+          (insert "!! " (or (alist-get 'error reply) "error")))
+        (insert "\n\n"))
+      (unless (derived-mode-p 'special-mode)
+        (special-mode)))))
 
 (defun bandi-coot--eval (language code)
   "Have Bandicoot evaluate CODE written in LANGUAGE.
@@ -532,17 +611,20 @@ An unquoted list is spliced in as code, so quote it when it is data:
   (eval (list '\` form) t))
 
 (defun bandi-coot--report ()
-  "Show the most recent result in the echo area."
-  (let* ((reply bandi-coot-last-result)
-         (output (string-trim (or (alist-get 'output reply) "")))
-         (repr (or (alist-get 'repr reply) "")))
-    (message "%s"
-             (string-join
-              (delq nil (list (unless (string-empty-p output) output)
-                              (if (string-empty-p repr)
-                                  (and (string-empty-p output) "Done")
-                                (concat "=> " repr))))
-              "\n"))))
+  "Show the most recent result in the echo area.
+Printed output comes first, then the value.  Say Done when both are empty."
+  (let* ((output (string-trim
+                  (or (alist-get 'output bandi-coot-last-result) "")))
+         (repr (or (alist-get 'repr bandi-coot-last-result) ""))
+         (value (if (string-empty-p repr) "" (concat "=> " repr)))
+         (lines (remove "" (list output value))))
+    (message "%s" (if lines (string-join lines "\n") "Done"))))
+
+(defun bandi-coot--form-before-point ()
+  "Return the Emacs Lisp form that ends before point."
+  (save-excursion
+    (backward-sexp)
+    (read (current-buffer))))
 
 (defun bandi-coot--forms-in (start end)
   "Return the Emacs Lisp forms between START and END."
@@ -567,8 +649,7 @@ An unquoted list is spliced in as code, so quote it when it is data:
 (defun bandi-coot-eval-last-sexp ()
   "Send the form before point to Bandicoot."
   (interactive)
-  (bandi-coot--send-interactively
-   (list (save-excursion (backward-sexp) (read (current-buffer))))))
+  (bandi-coot--send-interactively (list (bandi-coot--form-before-point))))
 
 ;;;###autoload
 (defun bandi-coot-eval-defun ()
@@ -596,8 +677,8 @@ An unquoted list is spliced in as code, so quote it when it is data:
 (defun bandi-coot-show-scheme ()
   "Show the Scheme translation of the form before point without sending it."
   (interactive)
-  (let ((form (save-excursion (backward-sexp) (read (current-buffer)))))
-    (message "%s" (bandi-coot-to-scheme (bandi-coot--resolve form)))))
+  (message "%s" (bandi-coot-to-scheme
+                 (bandi-coot--resolve (bandi-coot--form-before-point)))))
 
 ;;;; Convenience commands
 
@@ -617,22 +698,20 @@ With a prefix argument, ask for the directory."
            bandi-coot-program-arguments)
     (message "Starting Bandicoot.  Its output is in the buffer *bandicoot*.")))
 
+(defun bandi-coot--describe-molecule (molecule)
+  "Return the number and the file name of MOLECULE, an alist."
+  (format "%s %s" (alist-get 'imol molecule)
+          (file-name-nondirectory (alist-get 'name molecule))))
+
 ;;;###autoload
 (defun bandi-coot-status ()
   "Report whether Bandicoot answers and what it has loaded."
   (interactive)
   (let* ((status (bandi-coot--request "status"))
-         (molecules (alist-get 'molecules (alist-get 'state status))))
+         (molecules (alist-get 'molecules (alist-get 'state status)))
+         (names (mapconcat #'bandi-coot--describe-molecule molecules ", ")))
     (message "Bandicoot is up with %d molecule(s)%s" (length molecules)
-             (if molecules
-                 (concat ": "
-                         (mapconcat
-                          (lambda (m)
-                            (format "%s %s" (alist-get 'imol m)
-                                    (file-name-nondirectory
-                                     (alist-get 'name m))))
-                          molecules ", "))
-               ""))
+             (if molecules (concat ": " names) ""))
     status))
 
 ;;;###autoload

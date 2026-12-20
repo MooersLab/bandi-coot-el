@@ -6,7 +6,7 @@ INSTALL_INFO ?= install-info
 BANDICOOT_PY_DIR ?= $(HOME)/software/bandicoot-0.3.1.2/lib/python3.13/site-packages/coot
 LOAD = -Q --batch -L . -L test
 
-.PHONY: all compile test integration info clean
+.PHONY: all compile test integration gifs info clean
 
 all: compile test
 
@@ -26,6 +26,10 @@ integration:
 	  --eval "(setq bandi-coot-bridge-file \"$$scratch/.bandicoot-ai/bridge.json\")" \
 	  -l bandi-coot-test -f ert-run-tests-batch-and-exit; status=$$?; \
 	kill $$pid; rm -rf $$scratch; exit $$status
+
+# Record the GIFs in images/ again.  Needs tmux and the Python package Pillow.
+gifs:
+	EMACS="$(EMACS)" $(PYTHON) demo/make-gifs.py "$(BANDICOOT_PY_DIR)"
 
 # Rebuild the Info manual and the dir file that lets C-h i list it.
 info: bandi-coot.info dir

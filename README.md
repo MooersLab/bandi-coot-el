@@ -66,6 +66,10 @@ This needs the `makeinfo` and `install-info` programs from GNU Texinfo.
 The echo area shows what Bandicoot printed and the returned value.
 The buffer `*bandi-coot*` keeps a log of the Scheme that was sent and what came back.
 
+![Animation: two forms are typed and sent with C-c ; e, and C-c ; l opens the log](images/eval-last-sexp.gif)
+
+The animations in this file were recorded in a terminal Emacs with a small stand-in for Coot, so the molecule names are examples.
+
 ## Keys
 
 All keys sit under the prefix `C-c ;`, which you can change with `bandi-coot-keymap-prefix` before the package loads.
@@ -106,6 +110,10 @@ The control structures of Emacs Lisp are converted to their Scheme relatives.
 | `(format "%d of %s" i s)`                | `(format #f "~a of ~a" i s)`          |
 | `(message "n=%d" n)`                     | prints through `display`              |
 | `let`, `let*`, `if`, `when`, `cond`      | the same form in Scheme               |
+
+Press `C-c ; s` to see the translation of a form before you send it.
+
+![Animation: C-c ; s shows the Scheme for a dolist loop, and C-c ; e then runs it](images/show-scheme.gif)
 
 Four points deserve attention.
 
@@ -155,6 +163,8 @@ for imol in model_molecule_list():
 #+end_src
 ```
 
+![Animation: C-c C-c runs a bandi-coot source block and inserts a results table](images/org-babel.gif)
+
 The body is Emacs Lisp by default.
 The header argument `:lang scheme` or `:lang python` sends the body unchanged.
 
@@ -172,6 +182,7 @@ make compile       # byte-compile with warnings as errors
 make test          # translator tests, no Bandicoot needed
 make integration   # round trip through the real bridge code with a stand-in for Coot
 make info          # rebuild the Info manual
+make gifs          # record the GIFs again (needs tmux and the Python package Pillow)
 ```
 
 ## Limits
@@ -181,4 +192,14 @@ make info          # rebuild the Info manual
 
 ## License
 
-GPL-3.0-or-later. See `LICENSE`.
+The code and the manual are licensed under GPL-3.0-or-later. See [LICENSE](LICENSE).
+
+The images in the `images` folder are copyright 2026 Blaine Mooers and are licensed under the Creative Commons Attribution 4.0 International License (CC BY 4.0). See [images/LICENSE](images/LICENSE).
+
+## Update History
+
+| Version    | Changes                                                                                                                                                                     | Date       |
+|:-----------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------|
+| 0.1.0      | Initial commit.                                                                                                                                                             | 2026-11-20 |
+| 0.1.0      | Edited the README.md.                                                                                                                                                       | 2026-12-03 |
+| Unreleased | Refactored the code for readability without changing its behavior. Added animated demos, the `make gifs` target, a CC BY 4.0 license for the images, and this table. Fixed the translation of an empty `(setq)`, which is now `#f`. | 2026-12-19 |

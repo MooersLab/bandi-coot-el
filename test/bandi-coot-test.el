@@ -62,6 +62,7 @@
 (ert-deftest bandi-coot-test-binding ()
   (bandi-coot-test--is (let ((a 1) b) (+ a 2)) "(let ((a 1) (b #f)) (+ a 2))")
   (bandi-coot-test--is (let* ((a 1) (b a)) b) "(let* ((a 1) (b a)) b)")
+  (bandi-coot-test--is (setq) "#f")
   (bandi-coot-test--is (setq a 1) "(set! a 1)")
   (bandi-coot-test--is (setq a 1 b 2) "(begin (set! a 1) (set! b 2))")
   (bandi-coot-test--is (defvar imol 0) "(define imol 0)")

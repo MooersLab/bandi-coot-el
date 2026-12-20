@@ -33,20 +33,23 @@
 (with-eval-after-load 'org-src
   (add-to-list 'org-src-lang-modes '("bandi-coot" . emacs-lisp)))
 
+(defun org-babel-bandi-coot--send-elisp (body)
+  "Send the Emacs Lisp forms in the text BODY and return the last value."
+  (with-temp-buffer
+    (insert body)
+    (bandi-coot-send-forms
+     (mapcar #'bandi-coot--resolve
+             (bandi-coot--forms-in (point-min) (point-max))))))
+
 ;;;###autoload
 (defun org-babel-execute:bandi-coot (body params)
   "Send BODY to Bandicoot according to PARAMS and return the result."
-  (let* ((language (or (cdr (assq :lang params)) "elisp"))
-         (result-params (cdr (assq :result-params params)))
-         (value
-          (pcase language
-            ("scheme" (bandi-coot-send-scheme body))
-            ("python" (bandi-coot-send-python body))
-            (_ (with-temp-buffer
-                 (insert body)
-                 (bandi-coot-send-forms
-                  (mapcar #'bandi-coot--resolve
-                          (bandi-coot--forms-in (point-min) (point-max)))))))))
+  (let* ((language (or (alist-get :lang params) "elisp"))
+         (result-params (alist-get :result-params params))
+         (value (pcase language
+                  ("scheme" (bandi-coot-send-scheme body))
+                  ("python" (bandi-coot-send-python body))
+                  (_ (org-babel-bandi-coot--send-elisp body)))))
     (if (member "output" result-params)
         (alist-get 'output bandi-coot-last-result)
       value)))
