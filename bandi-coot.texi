@@ -7,8 +7,8 @@
 @syncodeindex ky fn
 @c %**end of header
 
-@set VERSION 0.1.0
-@set UPDATED November 2026
+@set VERSION 0.1.1
+@set UPDATED December 2026
 
 @copying
 This manual is for bandi-coot version @value{VERSION}, an Emacs package

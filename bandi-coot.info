@@ -1,7 +1,7 @@
 This is bandi-coot.info, produced by makeinfo version 7.3 from
 bandi-coot.texi.
 
-This manual is for bandi-coot version 0.1.0, an Emacs package that sends
+This manual is for bandi-coot version 0.1.1, an Emacs package that sends
 Emacs Lisp forms to the molecular model-building program Bandicoot (a
 fork of Coot) as Scheme.
 
@@ -32,7 +32,7 @@ from Emacs.  You write Coot commands as Emacs Lisp forms.  The package
 translates each form into Scheme, sends it to a bridge that runs inside
 Bandicoot, and returns the value to Emacs as Lisp data.
 
-   This manual is for bandi-coot version 0.1.0.
+   This manual is for bandi-coot version 0.1.1.
 
 * Menu:
 
